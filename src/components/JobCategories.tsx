@@ -25,9 +25,9 @@ export default function JobCategories({
 
   return (
     <section className="space-y-6">
-      <div>
+      <div className="text-center">
         <h2 className="font-display font-black text-2xl text-slate-800 underline decoration-red-200 underline-offset-8">
-          Emergency Services Catalog
+          Service Catalog
         </h2>
         <p className="text-sm text-slate-500 mt-2">
           Select an emergency category below for automated pricing and rapid fleet dispatch.

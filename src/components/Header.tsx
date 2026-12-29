@@ -8,6 +8,7 @@ interface HeaderProps {
   onOpenAuth: (mode: 'login' | 'register') => void;
   onLogout: () => void;
   onOpenProfile: () => void;
+  onOpenLanding?: () => void;
 }
 
 export default function Header({
@@ -15,6 +16,7 @@ export default function Header({
   onOpenAuth,
   onLogout,
   onOpenProfile,
+  onOpenLanding,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-200/80 shadow-sm backdrop-blur-md bg-white/90">
@@ -22,16 +24,14 @@ export default function Header({
         {/* Brand Logo */}
         <div 
           className="flex items-center space-x-2.5 cursor-pointer group" 
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          onClick={() => (onOpenLanding ? onOpenLanding() : window.scrollTo({ top: 0, behavior: 'smooth' }))}
+          title="Go to landing page"
         >
           {/* Custom Logo Component */}
           <Logo size="sm" className="text-slate-900 group-hover:scale-105 transition-transform duration-200" />
           <div className="flex flex-col">
             <span className="text-lg sm:text-xl font-display font-black tracking-tight text-slate-800 leading-none">
               PLUMB TS &amp; SONS
-            </span>
-            <span className="text-[9px] font-mono font-bold tracking-wider text-red-600 uppercase leading-none mt-1">
-              • 24H EMERGENCY •
             </span>
           </div>
         </div>
@@ -99,14 +99,14 @@ export default function Header({
               <button
                 id="header-login-btn"
                 onClick={() => onOpenAuth('login')}
-                className="px-4 py-2 border border-slate-300 rounded-full text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+                className="px-4 py-2 border-2 border-slate-800 rounded-full text-xs sm:text-sm font-bold text-slate-800 hover:bg-red-600 hover:border-red-600 hover:text-white transition-colors cursor-pointer"
               >
                 Log In
               </button>
               <button
                 id="header-register-btn"
                 onClick={() => onOpenAuth('register')}
-                className="px-4 py-2 border-2 border-slate-800 rounded-full text-xs sm:text-sm font-bold text-slate-800 hover:bg-slate-800 hover:text-white transition-colors"
+                className="px-4 py-2 border-2 border-slate-800 rounded-full text-xs sm:text-sm font-bold text-slate-800 hover:bg-red-600 hover:border-red-600 hover:text-white transition-colors cursor-pointer"
               >
                 Register
               </button>

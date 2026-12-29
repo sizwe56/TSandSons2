@@ -9,8 +9,9 @@ import ActiveCallouts from './components/ActiveCallouts';
 import InvoiceDetail from './components/InvoiceDetail';
 import PlumberChat from './components/PlumberChat';
 import PaymentModal from './components/PaymentModal';
-import Logo from './components/Logo';
+import Logo, { LogoLandingProvider } from './components/Logo';
 import Landing3D from './components/Landing3D';
+import AboutModal from './components/AboutModal';
 import { saveUserProfile, saveCalloutRequest, getCalloutRequests, updateCalloutRequestFields, subscribeCalloutRequests, subscribeAllCalloutRequests } from './lib/firebase';
 import { 
   PhoneCall, 
@@ -88,6 +89,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
 
   // Dispatch States
   const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
@@ -498,7 +500,18 @@ export default function App() {
     }
   };
 
+  const handleOpenLanding = () => {
+    setAuthModalOpen(false);
+    setAboutModalOpen(false);
+    setInvoiceModalOpen(false);
+    setDispatchModalOpen(false);
+    setActiveChatCalloutId(null);
+    setPayingRequest(null);
+    setShowLanding(true);
+  };
+
   return (
+    <LogoLandingProvider onOpenLanding={handleOpenLanding}>
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
       {/* 1. Brand Header */}
       <Header
@@ -509,6 +522,7 @@ export default function App() {
         }}
         onLogout={handleLogout}
         onOpenProfile={() => setIsEditingAddress(true)}
+        onOpenLanding={handleOpenLanding}
       />
 
       {/* 2. Main Content Wrapper */}
@@ -826,9 +840,6 @@ export default function App() {
               <div className="flex items-center space-x-4 mb-2 self-center lg:self-start">
                 <Logo size="md" className="text-slate-900 shrink-0 bg-slate-50 p-1.5 rounded-2xl border border-slate-200/80 shadow-inner" />
                 <div className="text-left">
-                  <span className="bg-red-100 text-red-800 font-mono text-[10px] font-bold tracking-widest uppercase px-3 py-1 rounded-full inline-block mb-1.5">
-                    ⚡ LIVE DISPATCH HUB
-                  </span>
                   <h3 className="font-display font-black text-xl tracking-tight text-slate-900 uppercase leading-none">
                     Plumb Ts &amp; Sons
                   </h3>
@@ -1281,13 +1292,20 @@ export default function App() {
               <span>•</span>
               <button
                 type="button"
-                onClick={() => setShowLanding(true)}
+                onClick={() => setAboutModalOpen(true)}
                 className="hover:text-white transition cursor-pointer"
               >
-                3D Intro
+                About us
               </button>
               <span>•</span>
-              <span className="hover:text-white transition cursor-pointer">South African Plumbing Guild</span>
+              <a
+                href="https://www.iopsa.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white transition cursor-pointer"
+              >
+                Compliance
+              </a>
             </div>
           </div>
 
@@ -1308,6 +1326,12 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         initialMode={authModalMode}
         onAuthSuccess={handleAuthSuccess}
+      />
+
+      {/* About Us Modal */}
+      <AboutModal
+        isOpen={aboutModalOpen}
+        onClose={() => setAboutModalOpen(false)}
       />
 
       {/* Dispatch Modal layer */}
@@ -1359,5 +1383,6 @@ export default function App() {
         />
       )}
     </div>
+    </LogoLandingProvider>
   );
 }

@@ -1,6 +1,8 @@
 import { JobCategory } from './types';
 // @ts-ignore
-import blockedToiletPlumber from './assets/images/blocked_toilet_plumber_1782564681479.jpg';
+import plumberWorkingTap from './assets/images/plumber_working_tap_1798543581943.jpg';
+// @ts-ignore
+import blockedToiletPlumber from './assets/images/plumber_unblocking_toilet_1798543813423.jpg';
 // @ts-ignore
 import blockedSinkPlumber from './assets/images/blocked_sink_plumber_1782565470586.jpg';
 // @ts-ignore
@@ -13,7 +15,7 @@ export const PLUMBING_CATEGORIES: JobCategory[] = [
     id: 'general-plumber',
     title: 'Plumber',
     description: 'General plumbing services, maintenance, and diagnostics. Suitable for unspecified leaks, pressure issues, or general plumbing advice.',
-    imageUrl: 'https://images.unsplash.com/photo-1504328345606-18bbc8c9d7d1?auto=format&fit=crop&q=80&w=800',
+    imageUrl: plumberWorkingTap,
     iconName: 'Wrench',
     typicalIssues: [
       'Low water pressure throughout the property',

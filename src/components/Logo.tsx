@@ -1,11 +1,37 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
+
+const LogoLandingContext = createContext<(() => void) | null>(null);
+
+export function LogoLandingProvider({
+  onOpenLanding,
+  children,
+}: {
+  onOpenLanding: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <LogoLandingContext.Provider value={onOpenLanding}>
+      {children}
+    </LogoLandingContext.Provider>
+  );
+}
 
 interface LogoProps {
   className?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  onClick?: () => void;
+  interactive?: boolean;
 }
 
-export default function Logo({ className = 'text-slate-900', size = 'md' }: LogoProps) {
+export default function Logo({
+  className = 'text-slate-900',
+  size = 'md',
+  onClick,
+  interactive = true,
+}: LogoProps) {
+  const onOpenLanding = useContext(LogoLandingContext);
+  const handleAction = interactive ? (onClick ?? onOpenLanding) : null;
+
   // Determine dimensions based on size presets
   const sizeClasses = {
     sm: 'w-12 h-12',
@@ -15,7 +41,36 @@ export default function Logo({ className = 'text-slate-900', size = 'md' }: Logo
   };
 
   return (
-    <div className={`flex items-center justify-center shrink-0 ${sizeClasses[size]} ${className}`}>
+    <div
+      className={`flex items-center justify-center shrink-0 ${sizeClasses[size]} ${
+        handleAction
+          ? 'cursor-pointer transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500'
+          : ''
+      } ${className}`}
+      onClick={
+        handleAction
+          ? (e) => {
+              e.stopPropagation();
+              handleAction();
+            }
+          : undefined
+      }
+      onKeyDown={
+        handleAction
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                handleAction();
+              }
+            }
+          : undefined
+      }
+      role={handleAction ? 'button' : undefined}
+      tabIndex={handleAction ? 0 : undefined}
+      aria-label={handleAction ? 'Go to landing page' : undefined}
+      title={handleAction ? 'Go to landing page' : undefined}
+    >
       <svg
         viewBox="0 0 160 160"
         className="w-full h-full fill-none stroke-current"

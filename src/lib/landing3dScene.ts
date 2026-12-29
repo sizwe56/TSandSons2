@@ -13,7 +13,9 @@ export interface Landing3DController {
 
 export interface Landing3DOptions {
   container: HTMLElement;
+  initialFinish?: FinishMode;
   onIntroComplete?: () => void;
+  onLogoClick?: () => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
 }
@@ -250,7 +252,8 @@ function createParticleTexture(): THREE.CanvasTexture {
     size / 2,
   );
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.35, 'rgba(210,225,245,0.65)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.95)');
+  grad.addColorStop(0.6, 'rgba(226,232,240,0.5)');
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -287,8 +290,14 @@ function createFloorGlowTexture(): THREE.CanvasTexture {
 export function createPlumbLogoScene(
   options: Landing3DOptions,
 ): Landing3DController {
-  const { container, onIntroComplete, onContextLost, onContextRestored } =
-    options;
+  const {
+    container,
+    initialFinish,
+    onIntroComplete,
+    onLogoClick,
+    onContextLost,
+    onContextRestored,
+  } = options;
 
   const isSoftwareGl = detectSoftwareWebGL();
   const width = Math.max(container.clientWidth, 1);
@@ -756,17 +765,17 @@ export function createPlumbLogoScene(
   floorDisc.position.y = -2.28;
   scene.add(floorDisc);
 
-  // --- I. Subtle Ambient Dust / Mist Particles ---
-  const particleCount = 140;
+  // --- I. Bright Ambient Animated Dots ---
+  const particleCount = 180;
   const particlePositions = new Float32Array(particleCount * 3);
   const particleSpeeds = new Float32Array(particleCount);
   for (let i = 0; i < particleCount; i++) {
-    const r = 2.2 + Math.random() * 5.8;
+    const r = 2.0 + Math.random() * 5.8;
     const angle = Math.random() * Math.PI * 2;
     particlePositions[i * 3] = Math.cos(angle) * r;
-    particlePositions[i * 3 + 1] = (Math.random() - 0.5) * 6.2;
-    particlePositions[i * 3 + 2] = Math.sin(angle) * r - 0.5;
-    particleSpeeds[i] = 0.08 + Math.random() * 0.22;
+    particlePositions[i * 3 + 1] = (Math.random() - 0.5) * 6.4;
+    particlePositions[i * 3 + 2] = Math.sin(angle) * r - 0.4;
+    particleSpeeds[i] = 0.1 + Math.random() * 0.24;
   }
   const particleGeo = trackGeo(new THREE.BufferGeometry());
   particleGeo.setAttribute(
@@ -777,8 +786,8 @@ export function createPlumbLogoScene(
   const particleMat = trackMat(
     new THREE.PointsMaterial({
       map: particleTex,
-      color: new THREE.Color('#cbd5e1'),
-      size: 0.095,
+      color: new THREE.Color('#ffffff'),
+      size: 0.22,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -828,21 +837,36 @@ export function createPlumbLogoScene(
   }
 
   // ==================== INTERACTION STATE ====================
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
   let isDragging = false;
   let lastPointerX = 0;
   let lastPointerY = 0;
+  let dragDistance = 0;
+  let isHoveringLogo = false;
+  let lastHoverCheck = 0;
   let userRotY = -0.34;
   let userRotX = 0.08;
   let targetRotY = 0;
   let targetRotX = 0.02;
   let pointerParallaxX = 0;
   let pointerParallaxY = 0;
-  let autoSpin = false;
+  let autoSpin = true;
   let exiting = false;
   let introCompleteFired = false;
 
+  const hitsLogo = (clientX: number, clientY: number): boolean => {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    return raycaster.intersectObject(logoRoot, true).length > 0;
+  };
+
   const onPointerDown = (e: PointerEvent) => {
     isDragging = true;
+    dragDistance = 0;
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
     renderer.domElement.style.cursor = 'grabbing';
@@ -855,9 +879,18 @@ export function createPlumbLogoScene(
       pointerParallaxX = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
       pointerParallaxY = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
     }
-    if (!isDragging) return;
+    if (!isDragging) {
+      const now = performance.now();
+      if (now - lastHoverCheck > 60) {
+        lastHoverCheck = now;
+        isHoveringLogo = hitsLogo(e.clientX, e.clientY);
+        renderer.domElement.style.cursor = isHoveringLogo ? 'pointer' : 'grab';
+      }
+      return;
+    }
     const dx = e.clientX - lastPointerX;
     const dy = e.clientY - lastPointerY;
+    dragDistance += Math.hypot(dx, dy);
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
     targetRotY += dx * 0.008;
@@ -867,9 +900,13 @@ export function createPlumbLogoScene(
   const onPointerUp = (e: PointerEvent) => {
     if (!isDragging) return;
     isDragging = false;
-    renderer.domElement.style.cursor = 'grab';
     if (renderer.domElement.hasPointerCapture(e.pointerId)) {
       renderer.domElement.releasePointerCapture(e.pointerId);
+    }
+    const clickedLogo = dragDistance < 8 && hitsLogo(e.clientX, e.clientY);
+    renderer.domElement.style.cursor = clickedLogo || isHoveringLogo ? 'pointer' : 'grab';
+    if (clickedLogo && !exiting) {
+      onLogoClick?.();
     }
   };
 
@@ -939,6 +976,10 @@ export function createPlumbLogoScene(
     }
   };
 
+  if (initialFinish) {
+    applyFinish(initialFinish);
+  }
+
   // ==================== ANIMATION LOOP ====================
   let disposed = false;
   let frameId = 0;
@@ -999,7 +1040,7 @@ export function createPlumbLogoScene(
     redAccentLight.intensity = (2.1 + Math.sin(elapsed * 1.4) * 0.25) * reveal;
     topGlintLight.intensity = 1.6 * reveal;
     floorMat.opacity = 0.72 * reveal;
-    particleMat.opacity = 0.52 * reveal;
+    particleMat.opacity = (0.9 + Math.sin(elapsed * 2.0) * 0.08) * reveal;
 
     keyLight.position.x = 4.2 + Math.sin(elapsed * 0.45) * 1.6;
     topGlintLight.position.x = Math.cos(elapsed * 0.55) * 2.8;
