@@ -10,6 +10,7 @@ import InvoiceDetail from './components/InvoiceDetail';
 import PlumberChat from './components/PlumberChat';
 import PaymentModal from './components/PaymentModal';
 import Logo from './components/Logo';
+import Landing3D from './components/Landing3D';
 import { saveUserProfile, saveCalloutRequest, getCalloutRequests, updateCalloutRequestFields, subscribeCalloutRequests, subscribeAllCalloutRequests } from './lib/firebase';
 import { 
   PhoneCall, 
@@ -80,6 +81,9 @@ function getSeededPastJobs(user: User): CalloutRequest[] {
 }
 
 export default function App() {
+  // 3D Landing Intro State (starts visible from a black background)
+  const [showLanding, setShowLanding] = useState(true);
+
   // Authentication State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -1275,6 +1279,14 @@ export default function App() {
               <span>•</span>
               <span className="hover:text-white transition cursor-pointer">Privacy Policy</span>
               <span>•</span>
+              <button
+                type="button"
+                onClick={() => setShowLanding(true)}
+                className="hover:text-white transition cursor-pointer"
+              >
+                3D Intro
+              </button>
+              <span>•</span>
               <span className="hover:text-white transition cursor-pointer">South African Plumbing Guild</span>
             </div>
           </div>
@@ -1335,6 +1347,17 @@ export default function App() {
           />
         )}
       </AnimatePresence>
+      {/* 3D Landing Page Intro (centered logo on pure black background) */}
+      {showLanding && (
+        <Landing3D
+          onEnter={() => setShowLanding(false)}
+          onOpenAuth={(mode) => {
+            setShowLanding(false);
+            setAuthModalMode(mode);
+            setAuthModalOpen(true);
+          }}
+        />
+      )}
     </div>
   );
 }
