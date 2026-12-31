@@ -6,9 +6,11 @@ import blockedToiletPlumber from './assets/images/plumber_unblocking_toilet_1798
 // @ts-ignore
 import blockedSinkPlumber from './assets/images/blocked_sink_plumber_1782565470586.jpg';
 // @ts-ignore
-import pipeRepairsPlumber from './assets/images/pipe_repairs_plumber_1782565602867.jpg';
+import pipeRepairsPlumber from './assets/images/pipe_repairs_red_black_1798705874693.jpg';
 // @ts-ignore
-import leakDetectionPlumber from './assets/images/leak_detection_improved_1782565729826.jpg';
+import leakDetectionPlumber from './assets/images/realistic_leak_detection_1798705442277.jpg';
+// @ts-ignore
+import refurbishedWaterPumpTank from './assets/images/refurbished_water_pump_tank_1798621570563.jpg';
 
 export const PLUMBING_CATEGORIES: JobCategory[] = [
   {
@@ -52,15 +54,15 @@ export const PLUMBING_CATEGORIES: JobCategory[] = [
   },
   {
     id: 'water-pumps',
-    title: 'Water pumps repair',
-    description: 'Professional repair, servicing, and installation of booster pumps, borehole pumps, sump pumps, and pool circulating pumps.',
-    imageUrl: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&q=80&w=800',
+    title: 'Refurbished Water Pumps',
+    description: 'Quality-tested refurbished booster, borehole, sump, and circulation water pumps ready for home or business backup tank systems—priced below new units.',
+    imageUrl: refurbishedWaterPumpTank,
     iconName: 'Cpu',
     typicalIssues: [
-      'Booster pump running continuously without shutting off',
-      'Water pump humming but not pumping any water',
-      'No water pressure from borehole or reservoir pump',
-      'Sump pump failure leading to cellar or ground flooding'
+      'Reconditioned pressure booster pumps with warranty',
+      'Refurbished borehole & backup tank pump kits',
+      'Tested sump, transfer & pool circulation pumps',
+      'Optional delivery & water tank installation'
     ]
   },
   {

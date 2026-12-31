@@ -107,3 +107,45 @@ export interface Invoice {
   status: 'Paid' | 'Unpaid';
   paymentMethod?: string;
 }
+
+export type AppPage = 'home' | 'terms' | 'privacy' | 'about' | 'compliance';
+
+export interface CocRequest {
+  id: string;
+  userId: string;
+  referenceNumber: string;
+  status: 'SUBMITTED' | 'UNDER_REVIEW' | 'INSPECTION_SCHEDULED' | 'ISSUED';
+  createdAt: string;
+
+  // Property owner / requester details
+  ownerFullName: string;
+  ownerPhone: string;
+  ownerEmail: string;
+  ownerIdOrReg?: string;
+  relationship: 'Owner' | 'Authorized Tenant' | 'Estate Agent' | 'Body Corporate / Managing Agent';
+
+  // Site details & requirements
+  siteAddress: string;
+  siteSuburb: string;
+  siteCity: string;
+  siteProvince: string;
+  propertyType: 'Residential House' | 'Apartment / Townhouse' | 'Commercial / Office' | 'Industrial / Warehouse';
+  erfNumber?: string;
+  cocReason:
+    | 'Geyser Replacement / Repair'
+    | 'Property Sale / Transfer'
+    | 'Insurance Requirement'
+    | 'New Installation / Renovation'
+    | 'Municipal Compliance';
+  systemsToInspect: string[];
+  shutOffAccessible: boolean;
+  ceilingAccessAvailable: boolean;
+  electricalIsolatorAccessible: boolean;
+  hasPets: boolean;
+  accessNotes?: string;
+  preferredDate?: string;
+  preferredTimeSlot: 'Morning (08:00-12:00)' | 'Afternoon (12:00-16:00)' | 'Flexible';
+  additionalNotes?: string;
+  declarationAccepted: boolean;
+}
+

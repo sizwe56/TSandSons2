@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, JobCategory, CalloutRequest } from './types';
+import { User, JobCategory, CalloutRequest, AppPage } from './types';
 import { PLUMBING_CATEGORIES, SOUTH_AFRICAN_PROVINCES } from './data';
 import Header from './components/Header';
 import JobCategories from './components/JobCategories';
@@ -11,8 +11,23 @@ import PlumberChat from './components/PlumberChat';
 import PaymentModal from './components/PaymentModal';
 import Logo, { LogoLandingProvider } from './components/Logo';
 import Landing3D from './components/Landing3D';
-import AboutModal from './components/AboutModal';
-import { saveUserProfile, saveCalloutRequest, getCalloutRequests, updateCalloutRequestFields, subscribeCalloutRequests, subscribeAllCalloutRequests } from './lib/firebase';
+import AboutPage from './components/AboutPage';
+import TermsPage from './components/TermsPage';
+import PrivacyPolicyPage from './components/PrivacyPolicyPage';
+import CompliancePage from './components/CompliancePage';
+import {
+  saveUserProfile,
+  saveCalloutRequest,
+  getCalloutRequests,
+  updateCalloutRequestFields,
+  subscribeCalloutRequests,
+  subscribeAllCalloutRequests,
+  onAuthChange,
+  signOutFirebase,
+  resendEmailVerification,
+  refreshFirebaseUser,
+  consumeLastVerificationError,
+} from './lib/firebase';
 import { 
   PhoneCall, 
   MapPin, 
@@ -47,6 +62,10 @@ function getSeededPastJobs(user: User): CalloutRequest[] {
       surcharge: user.isPretoriaGauteng ? 0 : 3000,
       totalAmount: user.isPretoriaGauteng ? 1000 : 4000,
       invoiceNumber: `INV-${user.id.slice(0, 3).toUpperCase()}-2026-904`,
+      projectName: 'Bathroom & Kitchen Plumbing',
+      isEmergency: true,
+      termsAccepted: true,
+      responsePeriod: 'Instant',
       clientName: user.fullName,
       clientPhone: user.phone,
       clientAddress: user.streetAddress,
@@ -68,6 +87,10 @@ function getSeededPastJobs(user: User): CalloutRequest[] {
       surcharge: user.isPretoriaGauteng ? 0 : 3000,
       totalAmount: user.isPretoriaGauteng ? 1000 : 4000,
       invoiceNumber: `INV-${user.id.slice(0, 3).toUpperCase()}-2026-815`,
+      projectName: 'Blocked Toilets',
+      isEmergency: true,
+      termsAccepted: true,
+      responsePeriod: 'Instant',
       clientName: user.fullName,
       clientPhone: user.phone,
       clientAddress: user.streetAddress,
@@ -87,9 +110,14 @@ export default function App() {
 
   // Authentication State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
+  const [emailVerified, setEmailVerified] = useState(true);
+  const [verificationBusy, setVerificationBusy] = useState(false);
+  const [verificationMessage, setVerificationMessage] = useState('');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
-  const [aboutModalOpen, setAboutModalOpen] = useState(false);
+  const [activePage, setActivePage] = useState<AppPage>('home');
 
   // Dispatch States
   const [dispatchModalOpen, setDispatchModalOpen] = useState(false);
@@ -114,22 +142,34 @@ export default function App() {
   const [activeChatCalloutId, setActiveChatCalloutId] = useState<string | null>(null);
   const [payingRequest, setPayingRequest] = useState<CalloutRequest | null>(null);
 
-  // Initial Data Synchronization
+  // Initial Data Synchronization & Firebase Auth listener
   useEffect(() => {
-    // Check for saved user session
     const savedUser = localStorage.getItem('plumb_current_user');
     if (savedUser) {
       const loadedUser = JSON.parse(savedUser);
       setCurrentUser(loadedUser);
-      // Initialize edit fields
-      setEditStreet(loadedUser.streetAddress);
-      setEditSuburb(loadedUser.suburb);
-      setEditCity(loadedUser.city);
-      setEditProvince(loadedUser.province);
+      setEditStreet(loadedUser.streetAddress || '');
+      setEditSuburb(loadedUser.suburb || '');
+      setEditCity(loadedUser.city || '');
+      setEditProvince(loadedUser.province || '');
     }
+
+    const unsubscribeAuth = onAuthChange((fbUser) => {
+      setFirebaseUid(fbUser ? fbUser.uid : null);
+      setEmailVerified(fbUser ? fbUser.emailVerified : true);
+      const signupVerifyErr = fbUser && !fbUser.emailVerified ? consumeLastVerificationError() : null;
+      setVerificationMessage(
+        signupVerifyErr
+          ? `Could not send initial email (${signupVerifyErr}). Tap Resend link to try again.`
+          : ''
+      );
+      setAuthReady(true);
+    });
+
+    return () => unsubscribeAuth();
   }, []);
 
-  // Subscription status expiration check & real-time DB loading
+  // Subscription status expiration check & real-time DB loading (auth-gated)
   useEffect(() => {
     if (!currentUser) {
       setCallouts([]);
@@ -148,18 +188,44 @@ export default function App() {
         };
         setCurrentUser(updatedUser);
         localStorage.setItem('plumb_current_user', JSON.stringify(updatedUser));
-        saveUserProfile(updatedUser);
+        saveUserProfile(updatedUser).catch(() => {});
       }
     }
 
+    // Wait for Firebase Auth readiness before hitting Firestore
+    if (!authReady) {
+      return;
+    }
+
+    const isCloudSession = Boolean(firebaseUid && firebaseUid === currentUser.id);
+
+    // Local/demo session without matching Firebase Auth UID: use localStorage cleanly
+    if (!isCloudSession) {
+      try {
+        const stored: CalloutRequest[] = JSON.parse(localStorage.getItem('plumb_callouts') || '[]');
+        const userCallouts = stored.filter(c => c.userId === currentUser.id);
+        if (currentUser.role === 'client' && userCallouts.length === 0) {
+          const seeded = getSeededPastJobs(currentUser);
+          const merged = [...seeded, ...stored];
+          localStorage.setItem('plumb_callouts', JSON.stringify(merged));
+          setCallouts(seeded);
+        } else {
+          setCallouts(currentUser.role === 'plumber' || currentUser.role === 'crew' ? stored : userCallouts);
+        }
+      } catch {
+        setCallouts([]);
+      }
+      return;
+    }
+
     let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
 
     const setupSubscription = async () => {
       try {
-        if (currentUser.role === 'client') {
-          // Check if we need to seed initial data first
+        if ((currentUser.role || 'client') === 'client') {
           const initialCallouts = await getCalloutRequests(currentUser.id);
-          if (initialCallouts.length === 0) {
+          if (!cancelled && initialCallouts.length === 0) {
             const seeded = getSeededPastJobs(currentUser);
             for (const job of seeded) {
               await saveCalloutRequest(job);
@@ -170,28 +236,34 @@ export default function App() {
         console.error('Error checking/seeding initial callout requests:', error);
       }
 
-      // Now set up real-time listener depending on role
-      if (currentUser.role === 'plumber' || currentUser.role === 'crew') {
-        unsubscribe = subscribeAllCalloutRequests((loadedCallouts) => {
-          setCallouts(loadedCallouts);
-          localStorage.setItem('plumb_callouts', JSON.stringify(loadedCallouts));
-        });
-      } else {
-        unsubscribe = subscribeCalloutRequests(currentUser.id, (loadedCallouts) => {
-          setCallouts(loadedCallouts);
-          localStorage.setItem('plumb_callouts', JSON.stringify(loadedCallouts));
-        });
+      if (cancelled) return;
+
+      try {
+        if (currentUser.role === 'plumber' || currentUser.role === 'crew') {
+          unsubscribe = subscribeAllCalloutRequests((loadedCallouts) => {
+            setCallouts(loadedCallouts);
+            localStorage.setItem('plumb_callouts', JSON.stringify(loadedCallouts));
+          });
+        } else {
+          unsubscribe = subscribeCalloutRequests(currentUser.id, (loadedCallouts) => {
+            setCallouts(loadedCallouts);
+            localStorage.setItem('plumb_callouts', JSON.stringify(loadedCallouts));
+          });
+        }
+      } catch (error) {
+        console.error('Error subscribing to callout requests:', error);
       }
     };
 
     setupSubscription();
 
     return () => {
+      cancelled = true;
       if (unsubscribe) {
         unsubscribe();
       }
     };
-  }, [currentUser]);
+  }, [currentUser, authReady, firebaseUid]);
 
   // Sync viewing or paying requests when the real-time callouts array updates
   useEffect(() => {
@@ -219,6 +291,12 @@ export default function App() {
   const handleAuthSuccess = async (user: User) => {
     setCurrentUser(user);
     localStorage.setItem('plumb_current_user', JSON.stringify(user));
+    const signupVerifyErr = consumeLastVerificationError();
+    if (signupVerifyErr) {
+      setVerificationMessage(
+        `Could not send initial email (${signupVerifyErr}). Tap Resend link to try again.`
+      );
+    }
     // Initialize edit fields
     setEditStreet(user.streetAddress);
     setEditSuburb(user.suburb);
@@ -242,6 +320,7 @@ export default function App() {
     setCurrentUser(null);
     localStorage.removeItem('plumb_current_user');
     setIsEditingAddress(false);
+    signOutFirebase();
   };
 
   // Primary 24/7 Callout Handler
@@ -500,15 +579,78 @@ export default function App() {
     }
   };
 
+  const navigateToPage = (page: AppPage) => {
+    setShowLanding(false);
+    setActivePage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleOpenLanding = () => {
     setAuthModalOpen(false);
-    setAboutModalOpen(false);
+    setActivePage('home');
     setInvoiceModalOpen(false);
     setDispatchModalOpen(false);
     setActiveChatCalloutId(null);
     setPayingRequest(null);
     setShowLanding(true);
   };
+
+  const formatJobDuration = (startIso?: string, endIso?: string): string | null => {
+    if (!startIso || !endIso) return null;
+    const diffMs = new Date(endIso).getTime() - new Date(startIso).getTime();
+    if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
+    const totalMinutes = Math.max(1, Math.round(diffMs / 60000));
+    if (totalMinutes < 60) return `${totalMinutes} min`;
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours < 24) {
+      return minutes > 0
+        ? `${hours} ${hours === 1 ? 'hr' : 'hrs'} ${minutes} min`
+        : `${hours} ${hours === 1 ? 'hr' : 'hrs'}`;
+    }
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0
+      ? `${days} ${days === 1 ? 'day' : 'days'} ${remHours} ${remHours === 1 ? 'hr' : 'hrs'}`
+      : `${days} ${days === 1 ? 'day' : 'days'}`;
+  };
+
+  const completedJobNotices = callouts
+    .filter((job) => (job.status === 'COMPLETED' || job.status === 'CLOSED') && !job.isPrivateProject)
+    .sort(
+      (a, b) =>
+        new Date(b.signedOffAt || b.createdAt).getTime() -
+        new Date(a.signedOffAt || a.createdAt).getTime()
+    )
+    .slice(0, 6)
+    .map((job) => {
+      const categoryTitle =
+        job.projectName ||
+        PLUMBING_CATEGORIES.find((cat) => cat.id === job.jobCategoryId)?.title ||
+        'Plumbing Service';
+      const area = [job.clientCity, job.clientProvince].filter(Boolean).join(', ') || 'South Africa';
+      const dateSource = job.signedOffAt || job.createdAt;
+      const formattedDate = dateSource
+        ? new Date(dateSource).toLocaleDateString('en-ZA', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          })
+        : null;
+      const duration = formatJobDuration(job.createdAt, job.signedOffAt);
+      const ratingText =
+        typeof job.reviewRating === 'number' && job.reviewRating > 0
+          ? `Rated ${job.reviewRating}/5`
+          : null;
+      const parts = [
+        `COMPLETED: ${categoryTitle}`,
+        area,
+        formattedDate,
+        duration ? `Duration: ${duration}` : null,
+        ratingText,
+      ].filter(Boolean);
+      return parts.join(' • ');
+    });
 
   return (
     <LogoLandingProvider onOpenLanding={handleOpenLanding}>
@@ -523,10 +665,102 @@ export default function App() {
         onLogout={handleLogout}
         onOpenProfile={() => setIsEditingAddress(true)}
         onOpenLanding={handleOpenLanding}
+        onNavigate={navigateToPage}
+        activePage={activePage}
+        completedJobNotices={completedJobNotices}
       />
 
       {/* 2. Main Content Wrapper */}
       <main className="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-12">
+        {activePage === 'about' ? (
+          <AboutPage onBack={() => navigateToPage('home')} />
+        ) : activePage === 'terms' ? (
+          <TermsPage onBack={() => navigateToPage('home')} />
+        ) : activePage === 'privacy' ? (
+          <PrivacyPolicyPage onBack={() => navigateToPage('home')} />
+        ) : activePage === 'compliance' ? (
+          <CompliancePage
+            currentUser={currentUser}
+            firebaseUid={firebaseUid}
+            onBack={() => navigateToPage('home')}
+            onOpenAuth={(mode) => {
+              setAuthModalMode(mode);
+              setAuthModalOpen(true);
+            }}
+          />
+        ) : (
+        <>
+        {/* Email Verification Banner for newly registered Firebase Auth users */}
+        {currentUser && firebaseUid && firebaseUid === currentUser.id && !emailVerified && (
+          <div className="p-4 bg-blue-50 border border-blue-200 text-blue-950 rounded-2xl text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-sm">
+            <div className="flex items-start space-x-3">
+              <Info className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <span className="font-bold text-blue-900 block">
+                  Verify your email address ({currentUser.email})
+                </span>
+                <p className="text-blue-800/90 leading-relaxed">
+                  We sent a verification link from Plumb TS &amp; Sons to your inbox. Check your spam folder if you don&apos;t see it yet.
+                </p>
+                {verificationMessage && (
+                  <p className="text-xs font-semibold text-blue-900 pt-1">
+                    {verificationMessage}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 sm:pl-4">
+              <button
+                type="button"
+                disabled={verificationBusy}
+                onClick={async () => {
+                  setVerificationBusy(true);
+                  setVerificationMessage('');
+                  try {
+                    await resendEmailVerification();
+                    setVerificationMessage('Verification link re-sent. Please check your inbox.');
+                  } catch (err: any) {
+                    if (err?.code === 'auth/too-many-requests') {
+                      setVerificationMessage('Too many requests—please wait a minute before resending.');
+                    } else {
+                      const reason = err?.code || err?.message || 'unknown error';
+                      setVerificationMessage(`Could not resend link (${reason}).`);
+                    }
+                  } finally {
+                    setVerificationBusy(false);
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-white border border-blue-300 text-blue-900 hover:bg-blue-100 font-bold text-xs transition cursor-pointer disabled:opacity-60"
+              >
+                Resend link
+              </button>
+              <button
+                type="button"
+                disabled={verificationBusy}
+                onClick={async () => {
+                  setVerificationBusy(true);
+                  setVerificationMessage('');
+                  try {
+                    const refreshed = await refreshFirebaseUser();
+                    if (refreshed?.emailVerified) {
+                      setEmailVerified(true);
+                    } else {
+                      setVerificationMessage('Not verified yet—click the link in your email first, then tap here again.');
+                    }
+                  } catch {
+                    setVerificationMessage('Could not refresh status. Please try again.');
+                  } finally {
+                    setVerificationBusy(false);
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs transition cursor-pointer disabled:opacity-60"
+              >
+                I&apos;ve verified
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Dynamic Warning Alert for Out-of-Area logged-in users */}
         {currentUser && !currentUser.isPretoriaGauteng && (
           <div className="p-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl text-xs sm:text-sm flex items-start space-x-3 shadow-sm animate-fade-in">
@@ -1263,6 +1497,8 @@ export default function App() {
           onSelectCategory={handleSelectCategory}
           currentUser={currentUser}
         />
+        </>
+        )}
       </main>
 
       {/* 6. Professional Footer */}
@@ -1273,9 +1509,6 @@ export default function App() {
               <Logo size="sm" className="text-white bg-slate-800/60 p-1 rounded-xl shrink-0 border border-slate-700/50" />
               <div>
                 <div className="flex items-center space-x-2 text-white">
-                  <span className="bg-red-600 text-white font-mono font-bold px-2 py-0.5 rounded text-[10px] uppercase tracking-wider">
-                    • 24H EMERGENCY •
-                  </span>
                   <span className="font-display font-black text-lg tracking-tight">
                     PLUMB TS &amp; SONS
                   </span>
@@ -1286,26 +1519,37 @@ export default function App() {
               </div>
             </div>
             <div className="flex space-x-4 text-slate-400">
-              <span className="hover:text-white transition cursor-pointer">Terms & Conditions</span>
-              <span>•</span>
-              <span className="hover:text-white transition cursor-pointer">Privacy Policy</span>
+              <button
+                type="button"
+                onClick={() => navigateToPage('terms')}
+                className="hover:text-white transition cursor-pointer"
+              >
+                Terms &amp; Conditions
+              </button>
               <span>•</span>
               <button
                 type="button"
-                onClick={() => setAboutModalOpen(true)}
+                onClick={() => navigateToPage('privacy')}
+                className="hover:text-white transition cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+              <span>•</span>
+              <button
+                type="button"
+                onClick={() => navigateToPage('about')}
                 className="hover:text-white transition cursor-pointer"
               >
                 About us
               </button>
               <span>•</span>
-              <a
-                href="https://www.iopsa.org/"
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => navigateToPage('compliance')}
                 className="hover:text-white transition cursor-pointer"
               >
                 Compliance
-              </a>
+              </button>
             </div>
           </div>
 
@@ -1314,7 +1558,7 @@ export default function App() {
               &copy; {new Date().getFullYear()} RapidPlumb (Pty) Ltd. All rights reserved. Registered VAT compliance entity.
             </p>
             <p className="mt-1 sm:mt-0 font-mono">
-              Emergency Hotlines: 0800-RAPIDPLUMB (727-437)
+              Emergency Hotlines: 0658268610
             </p>
           </div>
         </div>
@@ -1326,12 +1570,6 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         initialMode={authModalMode}
         onAuthSuccess={handleAuthSuccess}
-      />
-
-      {/* About Us Modal */}
-      <AboutModal
-        isOpen={aboutModalOpen}
-        onClose={() => setAboutModalOpen(false)}
       />
 
       {/* Dispatch Modal layer */}

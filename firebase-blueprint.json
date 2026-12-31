@@ -99,6 +99,41 @@
         "createdAt": { "type": "number", "description": "Epoch timestamp used for chronological sorting." }
       },
       "required": ["id", "sender", "text", "createdAt"]
+    },
+    "CocRequest": {
+      "title": "CocRequest",
+      "description": "A logged-in client's Plumbing Certificate of Compliance (CoC) inspection request containing owner and site details.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "description": "Unique CoC request document ID." },
+        "userId": { "type": "string", "maxLength": 128, "description": "Firebase Auth UID of the requesting client." },
+        "referenceNumber": { "type": "string", "maxLength": 64, "description": "Human-readable CoC reference code." },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "INSPECTION_SCHEDULED", "ISSUED"], "description": "Current workflow state of the CoC request." },
+        "createdAt": { "type": "string", "maxLength": 64, "description": "ISO timestamp when submitted." },
+        "ownerFullName": { "type": "string", "maxLength": 128, "description": "Full name of the property owner or authorized representative." },
+        "ownerPhone": { "type": "string", "maxLength": 32, "description": "Contact phone number of the owner." },
+        "ownerEmail": { "type": "string", "maxLength": 256, "description": "Contact email address of the owner." },
+        "ownerIdOrReg": { "type": "string", "maxLength": 32, "description": "Optional owner ID or company registration number." },
+        "relationship": { "type": "string", "maxLength": 64, "description": "Requester's relationship to the property." },
+        "siteAddress": { "type": "string", "maxLength": 256, "description": "Full street address of the property to inspect." },
+        "siteSuburb": { "type": "string", "maxLength": 128, "description": "Suburb of the site." },
+        "siteCity": { "type": "string", "maxLength": 128, "description": "City or town of the site." },
+        "siteProvince": { "type": "string", "maxLength": 128, "description": "Province of the site." },
+        "propertyType": { "type": "string", "maxLength": 64, "description": "Type of property." },
+        "erfNumber": { "type": "string", "maxLength": 64, "description": "Optional stand or erf number." },
+        "cocReason": { "type": "string", "maxLength": 128, "description": "Reason the CoC is required." },
+        "systemsToInspect": { "type": "array", "description": "List of plumbing systems selected for compliance inspection." },
+        "shutOffAccessible": { "type": "boolean", "description": "Whether the main water shut-off valve is accessible." },
+        "ceilingAccessAvailable": { "type": "boolean", "description": "Whether safe roof/ceiling geyser access is available." },
+        "electricalIsolatorAccessible": { "type": "boolean", "description": "Whether the geyser electrical isolator/DB board is accessible." },
+        "hasPets": { "type": "boolean", "description": "Whether pets are present on the premises." },
+        "accessNotes": { "type": "string", "maxLength": 512, "description": "Gate or complex entry instructions." },
+        "preferredDate": { "type": "string", "maxLength": 32, "description": "Preferred inspection date (YYYY-MM-DD)." },
+        "preferredTimeSlot": { "type": "string", "maxLength": 64, "description": "Preferred inspection time window." },
+        "additionalNotes": { "type": "string", "maxLength": 1024, "description": "Additional site or plumbing compliance notes." },
+        "declarationAccepted": { "type": "boolean", "description": "Confirmation of accuracy, inspection authorization, and POPIA consent." }
+      },
+      "required": ["id", "userId", "referenceNumber", "status", "createdAt", "ownerFullName", "ownerPhone", "ownerEmail", "siteAddress", "siteCity", "siteProvince", "declarationAccepted"]
     }
   },
   "firestore": {
@@ -121,6 +156,10 @@
     "/callouts/{calloutId}/messages/{messageId}": {
       "schema": "ChatMessage",
       "description": "Real-time communication subcollection for messages exchanged between the client and plumber."
+    },
+    "/cocRequests/{requestId}": {
+      "schema": "CocRequest",
+      "description": "Owner-only Certificate of Compliance (CoC) requests submitted by authenticated clients."
     }
   }
 }

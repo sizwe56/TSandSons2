@@ -4,7 +4,19 @@ import { SOUTH_AFRICAN_PROVINCES } from '../data';
 import { X, Mail, Lock, User as UserIcon, Phone, MapPin, AlertTriangle, CheckCircle, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Logo from './Logo';
-import { saveUserProfile, getUserProfileByEmail, getPlumberByPlumberId, generatePlumberIdWithTransaction } from '../lib/firebase';
+import {
+  saveUserProfile,
+  getUserProfileById,
+  getPlumberByPlumberId,
+  generatePlumberIdWithTransaction,
+  signInWithGoogle,
+  registerWithEmailPassword,
+  signInWithEmailPassword,
+  sendPasswordReset,
+  signOutFirebase,
+  consumeLastVerificationError,
+  resendVerificationWithCredentials,
+} from '../lib/firebase';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -46,12 +58,17 @@ export default function AuthModal({
   
   // Validation & Warnings
   const [error, setError] = useState('');
+  const [infoNotice, setInfoNotice] = useState('');
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
   const [isOutofArea, setIsOutofArea] = useState(false);
 
   // Sync mode with props
   useEffect(() => {
     setMode(initialMode);
     setError('');
+    setInfoNotice('');
+    setNeedsVerification(false);
     setResetSuccess(false);
     setResetUser(null);
     setResetEmail('');
@@ -74,66 +91,122 @@ export default function AuthModal({
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setInfoNotice('');
+    setNeedsVerification(false);
 
     if (!email || !password) {
       setError('Please fill in all fields');
       return;
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+
+    // Keep quick demo accounts working locally without hitting Firebase Auth
+    if (normalizedEmail === 'demo@pretoria.co.za') {
+      const demoUser: User = {
+        id: 'demo-pretoria',
+        fullName: 'Sipho Ndlovu',
+        email: 'demo@pretoria.co.za',
+        phone: '0821234567',
+        streetAddress: '123 Francis Baard Street',
+        suburb: 'Pretoria Central',
+        city: 'Pretoria',
+        province: 'Gauteng',
+        isPretoriaGauteng: true,
+        role: 'client'
+      };
+      onAuthSuccess(demoUser);
+      onClose();
+      return;
+    }
+    if (normalizedEmail === 'demo@national.co.za') {
+      const demoUser: User = {
+        id: 'demo-national',
+        fullName: 'Johan van der Merwe',
+        email: 'demo@national.co.za',
+        phone: '0719876543',
+        streetAddress: '45 Long Street',
+        suburb: 'Cape Town City Centre',
+        city: 'Cape Town',
+        province: 'Western Cape',
+        isPretoriaGauteng: false,
+        role: 'client'
+      };
+      onAuthSuccess(demoUser);
+      onClose();
+      return;
+    }
+
     try {
-      // First, try to lookup in Firestore
-      let user = await getUserProfileByEmail(email);
+      const fbUser = await signInWithEmailPassword(normalizedEmail, password);
+
+      if (!fbUser.emailVerified) {
+        await signOutFirebase();
+        setNeedsVerification(true);
+        setError('Email not verified. Please click the verification link sent to your inbox (check Spam/Junk too), then log in again.');
+        return;
+      }
+
+      let user = await getUserProfileById(fbUser.uid);
 
       if (!user) {
-        // Fallback: Lookup user in localStorage
-        const storedUsers: User[] = JSON.parse(localStorage.getItem('plumb_users') || '[]');
-        user = storedUsers.find(u => u.email.toLowerCase() === email.toLowerCase()) || null;
+        user = {
+          id: fbUser.uid,
+          fullName: fbUser.displayName || 'User',
+          email: (fbUser.email || normalizedEmail).toLowerCase(),
+          phone: fbUser.phoneNumber || '',
+          streetAddress: 'Pretoria Central',
+          suburb: 'Central',
+          city: 'Pretoria',
+          province: 'Gauteng',
+          isPretoriaGauteng: true,
+          role: 'client',
+        };
+        await saveUserProfile(user);
       }
 
-      if (user) {
-        // Ensure user is in Firestore if they were only local
-        await saveUserProfile(user);
-        onAuthSuccess(user);
-        onClose();
-      } else {
-        // Create a default demo user if not found to ensure smooth demo testing
-        if (email === 'demo@pretoria.co.za') {
-          const demoUser: User = {
-            id: 'demo-pretoria',
-            fullName: 'Sipho Ndlovu',
-            email: 'demo@pretoria.co.za',
-            phone: '0821234567',
-            streetAddress: '123 Francis Baard Street',
-            suburb: 'Pretoria Central',
-            city: 'Pretoria',
-            province: 'Gauteng',
-            isPretoriaGauteng: true
-          };
-          await saveUserProfile(demoUser);
-          onAuthSuccess(demoUser);
-          onClose();
-        } else if (email === 'demo@national.co.za') {
-          const demoUser: User = {
-            id: 'demo-national',
-            fullName: 'Johan van der Merwe',
-            email: 'demo@national.co.za',
-            phone: '0719876543',
-            streetAddress: '45 Long Street',
-            suburb: 'Cape Town City Centre',
-            city: 'Cape Town',
-            province: 'Western Cape',
-            isPretoriaGauteng: false
-          };
-          await saveUserProfile(demoUser);
-          onAuthSuccess(demoUser);
-          onClose();
-        } else {
-          setError('User not registered. Try signing up or logging in with "demo@pretoria.co.za" / "demo@national.co.za" (password can be anything).');
-        }
-      }
+      onAuthSuccess(user);
+      onClose();
     } catch (err: any) {
-      console.error(err);
-      setError('Database connection error. Please try again.');
+      const code = err?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        setError('Email/Password Sign-In is not enabled yet in Firebase Console for swift-shell-zhnbb. Enable it under Authentication → Sign-in method → Email/Password.');
+      } else if (code === 'auth/invalid-credential' || code === 'auth/user-not-found' || code === 'auth/wrong-password') {
+        setError('Invalid email or password. Please check your details or register a new account.');
+      } else if (code === 'auth/invalid-email') {
+        setError('Please enter a valid email address.');
+      } else {
+        console.error(err);
+        setError(err?.message || 'Could not sign in. Please try again.');
+      }
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setError('');
+    try {
+      const fbUser = await signInWithGoogle();
+      let profile = await getUserProfileById(fbUser.uid);
+      if (!profile) {
+        profile = {
+          id: fbUser.uid,
+          fullName: fbUser.displayName || 'Google User',
+          email: (fbUser.email || '').toLowerCase(),
+          phone: fbUser.phoneNumber || '',
+          streetAddress: 'Pretoria Central',
+          suburb: 'Central',
+          city: 'Pretoria',
+          province: 'Gauteng',
+          isPretoriaGauteng: true,
+          role: 'client',
+        };
+        await saveUserProfile(profile);
+      }
+      onAuthSuccess(profile);
+      onClose();
+    } catch (err: any) {
+      console.error('Google sign-in failed:', err);
+      setError('Could not complete Google Sign-In. Please allow popups and try again.');
     }
   };
 
@@ -158,7 +231,6 @@ export default function AuthModal({
     }
 
     // Secure/Simulated Validation for Plumber subscriptions
-    let masterPlumberObj: User | null = null;
     if (role === 'crew') {
       if (!masterPlumberCode) {
         setError('Please enter a Master Plumber ID Code to link your crew account');
@@ -167,16 +239,6 @@ export default function AuthModal({
       const formattedCode = masterPlumberCode.toUpperCase().trim();
       if (!formattedCode.match(/^PLM-[0-9]{6}$/)) {
         setError('Please enter a valid Master Plumber ID (Format: PLM-000001)');
-        return;
-      }
-      masterPlumberObj = await getPlumberByPlumberId(formattedCode);
-      if (!masterPlumberObj) {
-        setError('The entered Master Plumber ID does not exist. Please check with your supervisor.');
-        return;
-      }
-      const currentCrewCount = masterPlumberObj.crewMemberIds?.length || 0;
-      if (currentCrewCount >= 5) {
-        setError('This Master Plumber has already registered the maximum limit of 5 crew members.');
         return;
       }
     }
@@ -200,27 +262,42 @@ export default function AuthModal({
       }
     }
 
-    try {
-      // Check if email already exists in Firestore or local
-      const existingFirestoreUser = await getUserProfileByEmail(email);
-      const storedUsers: User[] = JSON.parse(localStorage.getItem('plumb_users') || '[]');
-      const existingLocalUser = storedUsers.some(u => u.email.toLowerCase() === email.toLowerCase());
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters long.');
+      return;
+    }
 
-      if (existingFirestoreUser || existingLocalUser) {
-        setError('Email already registered');
-        return;
+    try {
+      // 1. Create the real Firebase Auth account inside swift-shell-zhnbb
+      const normalizedEmail = email.trim().toLowerCase();
+      const fbUser = await registerWithEmailPassword(normalizedEmail, password, fullName);
+
+      // 2. Validate crew / plumber metadata after authenticated
+      let masterPlumberObj: User | null = null;
+      if (role === 'crew') {
+        const formattedCode = masterPlumberCode.toUpperCase().trim();
+        masterPlumberObj = await getPlumberByPlumberId(formattedCode);
+        if (!masterPlumberObj) {
+          setError('The entered Master Plumber ID does not exist. Please check with your supervisor.');
+          return;
+        }
+        const currentCrewCount = masterPlumberObj.crewMemberIds?.length || 0;
+        if (currentCrewCount >= 5) {
+          setError('This Master Plumber has already registered the maximum limit of 5 crew members.');
+          return;
+        }
       }
 
       const isPretoriaGauteng = province === 'Gauteng' && city.trim().toLowerCase() === 'pretoria';
-      const newUserId = 'usr_' + Math.random().toString(36).substr(2, 9);
+      const newUserId = fbUser.uid;
 
       let newUser: User = {
         id: newUserId,
-        fullName,
-        email,
-        phone,
-        streetAddress,
-        suburb,
+        fullName: fullName.trim(),
+        email: normalizedEmail,
+        phone: phone.trim(),
+        streetAddress: streetAddress.trim(),
+        suburb: suburb.trim(),
         city: city.trim(),
         province,
         isPretoriaGauteng,
@@ -250,13 +327,6 @@ export default function AuthModal({
           subscriptionStatus: masterPlumberObj.subscriptionStatus || 'active',
           activeJobId: null
         };
-
-        // Update Master Plumber's crew list in database
-        const updatedCrewList = [...(masterPlumberObj.crewMemberIds || []), newUserId];
-        await saveUserProfile({
-          ...masterPlumberObj,
-          crewMemberIds: updatedCrewList
-        });
       } else {
         newUser = {
           ...newUser,
@@ -264,17 +334,42 @@ export default function AuthModal({
         };
       }
 
-      // Save to Firestore & local storage
+      // 3. Save profile to Firestore under users/{fbUser.uid}
       await saveUserProfile(newUser);
-      
-      storedUsers.push(newUser);
-      localStorage.setItem('plumb_users', JSON.stringify(storedUsers));
-      
-      onAuthSuccess(newUser);
-      onClose();
-    } catch (err) {
-      console.error(err);
-      setError('Database error during registration. Please try again.');
+
+      // Keep local mirror for quick UI convenience
+      const storedUsers: User[] = JSON.parse(localStorage.getItem('plumb_users') || '[]');
+      const filtered = storedUsers.filter(u => u.email.toLowerCase() !== normalizedEmail);
+      filtered.push(newUser);
+      localStorage.setItem('plumb_users', JSON.stringify(filtered));
+
+      // 4. Sign out immediately so the user must verify their email and log in
+      const verifyErr = consumeLastVerificationError();
+      await signOutFirebase();
+      setEmail(normalizedEmail);
+      setPassword('');
+      setError('');
+      setNeedsVerification(false);
+      setInfoNotice(
+        verifyErr
+          ? `Account created, but we could not send the verification email (${verifyErr}). Enter your password below and tap Log In to resend.`
+          : `Account created! We sent a verification link to ${normalizedEmail}. Please verify your email address, then log in below.`
+      );
+      setMode('login');
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        setError('Email/Password Sign-In is not enabled yet in Firebase Console for swift-shell-zhnbb. Enable it under Authentication → Sign-in method → Email/Password.');
+      } else if (code === 'auth/email-already-in-use') {
+        setError('This email is already registered in Firebase Auth (swift-shell-zhnbb). Switch to Log In instead.');
+      } else if (code === 'auth/weak-password') {
+        setError('Password is too weak. Please use at least 6 characters.');
+      } else if (code === 'auth/invalid-email') {
+        setError('Please enter a valid email address.');
+      } else {
+        console.error(err);
+        setError(err?.message || 'Database error during registration. Please try again.');
+      }
     }
   };
 
@@ -291,27 +386,18 @@ export default function AuthModal({
 
     setIsSendingReset(true);
     try {
-      // First, try to lookup in Firestore
-      let user = await getUserProfileByEmail(resetEmail);
-
-      if (!user) {
-        // Fallback: Lookup user in localStorage
-        const storedUsers: User[] = JSON.parse(localStorage.getItem('plumb_users') || '[]');
-        user = storedUsers.find(u => u.email.toLowerCase() === resetEmail.toLowerCase()) || null;
-      }
-
-      // Add a slight realistic delay (750ms) to make it feel premium and genuine
-      await new Promise(resolve => setTimeout(resolve, 750));
-
-      if (user) {
-        setResetUser(user);
-        setResetSuccess(true);
+      await sendPasswordReset(resetEmail);
+      setResetSuccess(true);
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        setError('Email/Password Sign-In is not enabled yet in Firebase Console for swift-shell-zhnbb.');
+      } else if (code === 'auth/invalid-email') {
+        setError('Please enter a valid email address.');
       } else {
-        setError('No emergency account registered with this email address. Please register a new account.');
+        console.error(err);
+        setError(err?.message || 'Could not send reset email. Please try again.');
       }
-    } catch (err) {
-      console.error(err);
-      setError('Could not connect to database. Please try again.');
     } finally {
       setIsSendingReset(false);
     }
@@ -355,10 +441,46 @@ export default function AuthModal({
 
         {/* Content */}
         <div className="p-6">
+          {infoNotice && (
+            <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm flex items-start space-x-2">
+              <CheckCircle className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
+              <span>{infoNotice}</span>
+            </div>
+          )}
+
           {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm flex items-start space-x-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm space-y-2">
+              <div className="flex items-start space-x-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              {needsVerification && mode === 'login' && (
+                <button
+                  type="button"
+                  disabled={resendingVerification || !email || !password}
+                  onClick={async () => {
+                    setResendingVerification(true);
+                    try {
+                      await resendVerificationWithCredentials(email, password);
+                      setError('');
+                      setNeedsVerification(false);
+                      setInfoNotice(`Verification link re-sent to ${email.trim().toLowerCase()}. Please check your inbox and Spam/Junk folder, then log in.`);
+                    } catch (err: any) {
+                      const code = err?.code || '';
+                      if (code === 'auth/too-many-requests') {
+                        setError('Too many requests—please wait a minute before resending the verification email.');
+                      } else {
+                        setError(`Could not resend verification email (${code || err?.message || 'unknown error'}).`);
+                      }
+                    } finally {
+                      setResendingVerification(false);
+                    }
+                  }}
+                  className="text-xs font-bold text-red-800 underline hover:text-red-950 cursor-pointer disabled:opacity-50"
+                >
+                  {resendingVerification ? 'Sending verification link...' : 'Resend verification email'}
+                </button>
+              )}
             </div>
           )}
 
@@ -413,9 +535,27 @@ export default function AuthModal({
               <button
                 id="submit-login"
                 type="submit"
-                className="w-full bg-slate-900 text-white font-bold py-3 rounded-full hover:bg-slate-800 transition shadow-sm mt-6 text-sm"
+                className="w-full bg-slate-900 text-white font-bold py-3 rounded-full hover:bg-slate-800 transition shadow-sm mt-6 text-sm cursor-pointer"
               >
                 Log In
+              </button>
+
+              <div className="relative my-3">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-slate-200" />
+                </div>
+                <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+                  <span className="bg-white px-2 text-slate-400 font-semibold">Or</span>
+                </div>
+              </div>
+
+              <button
+                id="google-signin-btn"
+                type="button"
+                onClick={handleGoogleSignIn}
+                className="w-full bg-white border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800 font-bold py-2.5 rounded-full transition text-sm cursor-pointer flex items-center justify-center gap-2"
+              >
+                <span>Continue with Google (Cloud Sync)</span>
               </button>
 
               <div className="mt-4 p-3.5 bg-slate-50 border border-slate-100 rounded-xl text-xs text-slate-600">
@@ -455,26 +595,10 @@ export default function AuthModal({
                   <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100 text-green-600 mb-2">
                     <CheckCircle className="h-6 w-6" />
                   </div>
-                  <h4 className="text-base font-bold text-slate-950">Password Bypass Generated</h4>
+                  <h4 className="text-base font-bold text-slate-950">Password Reset Email Sent</h4>
                   <p className="text-sm text-slate-600">
-                    Your account has been located for <strong className="text-slate-900">{resetUser?.fullName}</strong>.
-                    Since passwords are used for rapid testing access, you can bypass entry and sign in instantly below.
+                    If an account exists for <strong className="text-slate-900">{resetEmail}</strong>, a password reset link has been sent to your inbox. Check your spam folder if you don&apos;t see it shortly.
                   </p>
-                  
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (resetUser) {
-                          onAuthSuccess(resetUser);
-                          onClose();
-                        }
-                      }}
-                      className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-4 rounded-full transition text-sm shadow-sm"
-                    >
-                      Instant Emergency Log In
-                    </button>
-                  </div>
 
                   <button
                     type="button"

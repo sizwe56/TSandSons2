@@ -37,10 +37,33 @@
     visibility: visible;
   }
   .printable-invoice {
-    position: absolute;
+    position: fixed;
     left: 0;
     top: 0;
     width: 100%;
+    height: auto;
+    overflow: visible;
+    background: #ffffff;
+    padding: 24px;
   }
 }
 
+@keyframes ticker-rtl {
+  0% {
+    transform: translateX(100vw);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-ticker-rtl {
+  display: inline-flex;
+  white-space: nowrap;
+  will-change: transform;
+  animation: ticker-rtl 40s linear infinite;
+}
+
+.animate-ticker-rtl:hover {
+  animation-play-state: paused;
+}

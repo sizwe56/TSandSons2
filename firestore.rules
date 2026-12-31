@@ -24,12 +24,27 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function userExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+
     function getUserData(uid) {
       return get(/databases/$(database)/documents/users/$(uid)).data;
     }
 
+    function calloutExists(calloutId) {
+      return exists(/databases/$(database)/documents/callouts/$(calloutId));
+    }
+
     function getCalloutData(calloutId) {
       return get(/databases/$(database)/documents/callouts/$(calloutId)).data;
+    }
+
+    function isActivePaidPlumberOrCrew(uid) {
+      return userExists(uid) &&
+             (getUserData(uid).role == 'plumber' || getUserData(uid).role == 'crew') &&
+             getUserData(uid).isPaid == true &&
+             (getUserData(uid).subscriptionStatus == 'ACTIVE' || getUserData(uid).subscriptionStatus == 'active');
     }
 
     // Validation Blueprints
@@ -37,9 +52,15 @@ service cloud.firestore {
       return data.id is string && data.id.size() <= 128 &&
              data.email is string && data.email.size() <= 256 &&
              data.role is string && (data.role == 'client' || data.role == 'plumber' || data.role == 'crew') &&
-             data.name is string && data.name.size() <= 128 &&
+             (!('name' in data) || (data.name is string && data.name.size() <= 128)) &&
+             (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 128)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+             (!('streetAddress' in data) || (data.streetAddress is string && data.streetAddress.size() <= 256)) &&
+             (!('suburb' in data) || (data.suburb is string && data.suburb.size() <= 128)) &&
              (!('city' in data) || (data.city is string && data.city.size() <= 128)) &&
              (!('province' in data) || (data.province is string && data.province.size() <= 128)) &&
+             (!('isPretoriaGauteng' in data) || (data.isPretoriaGauteng is bool)) &&
+             (!('restricted' in data) || (data.restricted is bool)) &&
              (!('popiaConsent' in data) || (data.popiaConsent is bool)) &&
              (!('plumberId' in data) || (data.plumberId is string && data.plumberId.matches('^PLM-[0-9]{6}$'))) &&
              (!('isPaid' in data) || (data.isPaid is bool)) &&
@@ -74,11 +95,11 @@ service cloud.firestore {
              data.jobCategoryId is string && data.jobCategoryId.size() <= 128 &&
              data.projectName is string && data.projectName.size() <= 256 &&
              data.status is string && (
-               data.status == 'OPEN' || 
-               data.status == 'ACCEPTED' || 
-               data.status == 'EN_ROUTE' || 
-               data.status == 'IN_PROGRESS' || 
-               data.status == 'COMPLETED' || 
+               data.status == 'OPEN' ||
+               data.status == 'ACCEPTED' ||
+               data.status == 'EN_ROUTE' ||
+               data.status == 'IN_PROGRESS' ||
+               data.status == 'COMPLETED' ||
                data.status == 'CLOSED'
              ) &&
              data.isEmergency is bool &&
@@ -87,7 +108,20 @@ service cloud.firestore {
              (!('responsePeriod' in data) || (data.responsePeriod is string && data.responsePeriod.size() <= 128)) &&
              (!('assignedPlumberId' in data) || (data.assignedPlumberId is string || data.assignedPlumberId == null)) &&
              (!('baseFee' in data) || (data.baseFee is number)) &&
-             (!('createdAt' in data) || (data.createdAt is string)) &&
+             (!('surcharge' in data) || (data.surcharge is number)) &&
+             (!('totalAmount' in data) || (data.totalAmount is number)) &&
+             (!('additionalAmount' in data) || (data.additionalAmount is number)) &&
+             (!('additionalAmountDetails' in data) || (data.additionalAmountDetails is string && data.additionalAmountDetails.size() <= 1024)) &&
+             (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 128)) &&
+             (!('isPaid' in data) || (data.isPaid is bool)) &&
+             (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 128)) &&
+             (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 128)) &&
+             (!('clientPhone' in data) || (data.clientPhone is string && data.clientPhone.size() <= 64)) &&
+             (!('clientAddress' in data) || (data.clientAddress is string && data.clientAddress.size() <= 256)) &&
+             (!('clientCity' in data) || (data.clientCity is string && data.clientCity.size() <= 128)) &&
+             (!('clientProvince' in data) || (data.clientProvince is string && data.clientProvince.size() <= 128)) &&
+             (!('clientEmail' in data) || (data.clientEmail is string && data.clientEmail.size() <= 256)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
              (!('projectDescription' in data) || (data.projectDescription is string && data.projectDescription.size() <= 2048)) &&
              (!('issueDescription' in data) || (data.issueDescription is string && data.issueDescription.size() <= 2048)) &&
              (!('bannerPhoto' in data) || (data.bannerPhoto is string && data.bannerPhoto.size() <= 1024)) &&
@@ -98,7 +132,7 @@ service cloud.firestore {
              (!('photoPortfolioApproved' in data) || (data.photoPortfolioApproved is bool)) &&
              (!('reviewRating' in data) || (data.reviewRating is number)) &&
              (!('reviewComment' in data) || (data.reviewComment is string && data.reviewComment.size() <= 2048)) &&
-             (!('signedOffAt' in data) || (data.signedOffAt is string));
+             (!('signedOffAt' in data) || (data.signedOffAt is string && data.signedOffAt.size() <= 64));
     }
 
     function isValidCalloutPIIDetails(data) {
@@ -117,148 +151,192 @@ service cloud.firestore {
              data.createdAt is number;
     }
 
+    function isValidCocRequest(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.referenceNumber is string && data.referenceNumber.size() <= 64 &&
+             data.status is string && data.status == 'SUBMITTED' &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             data.ownerFullName is string && data.ownerFullName.size() >= 1 && data.ownerFullName.size() <= 128 &&
+             data.ownerPhone is string && data.ownerPhone.size() >= 1 && data.ownerPhone.size() <= 32 &&
+             data.ownerEmail is string && data.ownerEmail.size() >= 1 && data.ownerEmail.size() <= 256 &&
+             (!('ownerIdOrReg' in data) || (data.ownerIdOrReg is string && data.ownerIdOrReg.size() <= 32)) &&
+             data.relationship is string && data.relationship.size() <= 64 &&
+             data.siteAddress is string && data.siteAddress.size() >= 1 && data.siteAddress.size() <= 256 &&
+             (!('siteSuburb' in data) || (data.siteSuburb is string && data.siteSuburb.size() <= 128)) &&
+             data.siteCity is string && data.siteCity.size() >= 1 && data.siteCity.size() <= 128 &&
+             data.siteProvince is string && data.siteProvince.size() >= 1 && data.siteProvince.size() <= 128 &&
+             data.propertyType is string && data.propertyType.size() <= 64 &&
+             (!('erfNumber' in data) || (data.erfNumber is string && data.erfNumber.size() <= 64)) &&
+             data.cocReason is string && data.cocReason.size() <= 128 &&
+             data.systemsToInspect is list && data.systemsToInspect.size() >= 1 && data.systemsToInspect.size() <= 10 &&
+             data.shutOffAccessible is bool &&
+             data.ceilingAccessAvailable is bool &&
+             data.electricalIsolatorAccessible is bool &&
+             data.hasPets is bool &&
+             (!('accessNotes' in data) || (data.accessNotes is string && data.accessNotes.size() <= 512)) &&
+             (!('preferredDate' in data) || (data.preferredDate is string && data.preferredDate.size() <= 32)) &&
+             data.preferredTimeSlot is string && data.preferredTimeSlot.size() <= 64 &&
+             (!('additionalNotes' in data) || (data.additionalNotes is string && data.additionalNotes.size() <= 1024)) &&
+             data.declarationAccepted == true;
+    }
+
     // 2. User Profiles Collection
     match /users/{userId} {
-      allow get: if isSignedIn() && (
+      allow get: if isSignedIn() && isValidId(userId) && (
         request.auth.uid == userId ||
         (existing().role == 'plumber' && existing().isPaid == true && (existing().subscriptionStatus == 'ACTIVE' || existing().subscriptionStatus == 'active'))
       );
 
-      // Clients list query (only filters for plumbers in Pretoria/available plumbers)
-      allow list: if isSignedIn();
-
-      allow create: if isSignedIn() && request.auth.uid == userId && isValidUserProfile(incoming()) && (
-        // Prevent self-assigned subscription or plumber IDs on first registration
-        !('isPaid' in incoming()) || incoming().isPaid == false
-      ) && (
-        !('plumberId' in incoming())
+      // Strictly scoped list query (own profile or active paid plumbers only)
+      allow list: if isSignedIn() && (
+        resource.data.id == request.auth.uid ||
+        (resource.data.role == 'plumber' && resource.data.isPaid == true && (resource.data.subscriptionStatus == 'ACTIVE' || resource.data.subscriptionStatus == 'active'))
       );
 
-      allow update: if isSignedIn() && request.auth.uid == userId && isValidUserProfile(incoming()) && (
-        // Protect system-only/subscription-only fields from client tampering unless performing valid self-billing updates
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().id == request.auth.uid &&
+        (!('isPaid' in incoming()) || incoming().isPaid == false) &&
+        !('plumberId' in incoming());
+
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().id == existing().id &&
         incoming().role == existing().role &&
         (!('plumberId' in incoming()) || incoming().plumberId == existing().plumberId) &&
         (!('isMaster' in incoming()) || incoming().isMaster == existing().isMaster) &&
-        (!('masterPlumberId' in incoming()) || incoming().masterPlumberId == existing().masterPlumberId) && (
-          // General self update
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'city', 'province', 'bio', 'experienceYears', 'profilePhoto', 
-            'workPhotos', 'popiaConsent', 'activeJobId', 'crewMemberIds', 'subscriptionPlan', 
-            'subscriptionStatus', 'monthlyPaid', 'paidUntil', 'isPaid', 'activeJob'
-          ])
-        ) && (
-          // Plumbers must have paid subscriptions to upload photos, display bios or add crew
-          existing().role != 'plumber' || existing().isPaid == true
-        ) && (
-          // Crew member limit check (up to 5 crew members for master plumber)
-          !('crewMemberIds' in incoming()) || (
-            existing().isMaster == true && incoming().crewMemberIds.size() <= 5
-          )
-        )
-      );
+        (!('masterPlumberId' in incoming()) || incoming().masterPlumberId == existing().masterPlumberId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'fullName', 'phone', 'streetAddress', 'suburb', 'city', 'province',
+          'isPretoriaGauteng', 'bio', 'experienceYears', 'profilePhoto', 'workPhotos',
+          'popiaConsent', 'activeJobId', 'crewMemberIds', 'subscriptionPlan',
+          'subscriptionStatus', 'monthlyPaid', 'paidUntil', 'isPaid', 'activeJob'
+        ]) && (
+          !('crewMemberIds' in incoming().diff(existing()).affectedKeys()) ||
+          (existing().isMaster == true && incoming().crewMemberIds.size() <= 5)
+        );
     }
 
     // 3. User Private Contact Information (POPIA compliance)
     match /users/{userId}/private/info {
-      allow read, write: if isSignedIn() && request.auth.uid == userId && isValidPrivateUserInfo(incoming());
+      allow read: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow write: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && isValidPrivateUserInfo(incoming());
     }
 
     // 4. Job Postings (Callouts) Collection
     match /callouts/{calloutId} {
-      // Clients see their own jobs; Paid, active plumbers can view and browse all jobs
-      allow get: if isSignedIn() && (
+      allow get: if isSignedIn() && isValidId(calloutId) && (
         resource.data.userId == request.auth.uid ||
-        (getUserData(request.auth.uid).role == 'plumber' && getUserData(request.auth.uid).isPaid == true && (getUserData(request.auth.uid).subscriptionStatus == 'ACTIVE' || getUserData(request.auth.uid).subscriptionStatus == 'active')) ||
-        (getUserData(request.auth.uid).role == 'crew' && getUserData(request.auth.uid).isPaid == true && (getUserData(request.auth.uid).subscriptionStatus == 'ACTIVE' || getUserData(request.auth.uid).subscriptionStatus == 'active'))
+        isActivePaidPlumberOrCrew(request.auth.uid)
       );
 
       allow list: if isSignedIn() && (
         resource.data.userId == request.auth.uid ||
-        (getUserData(request.auth.uid).role == 'plumber' && getUserData(request.auth.uid).isPaid == true && (getUserData(request.auth.uid).subscriptionStatus == 'ACTIVE' || getUserData(request.auth.uid).subscriptionStatus == 'active')) ||
-        (getUserData(request.auth.uid).role == 'crew' && getUserData(request.auth.uid).isPaid == true && (getUserData(request.auth.uid).subscriptionStatus == 'ACTIVE' || getUserData(request.auth.uid).subscriptionStatus == 'active'))
+        isActivePaidPlumberOrCrew(request.auth.uid)
       );
 
-      allow create: if isSignedIn() && incoming().userId == request.auth.uid && isValidCallout(incoming()) && (
-        // Mandate T&C and Instant response period for Emergency jobs
-        (incoming().isEmergency == false && incoming().responsePeriod == '48-hours') ||
-        (incoming().isEmergency == true && incoming().termsAccepted == true && incoming().responsePeriod == 'Instant')
-      );
+      allow create: if isSignedIn() && isValidId(calloutId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().id == calloutId &&
+        isValidCallout(incoming()) && (
+          (incoming().isEmergency == false && incoming().responsePeriod == '48-hours') ||
+          (incoming().isEmergency == true && incoming().termsAccepted == true && incoming().responsePeriod == 'Instant')
+        );
 
-      allow update: if isSignedIn() && isValidCallout(incoming()) && (
-        // Terminal State Locking (Closed jobs can never be updated)
-        existing().status != 'CLOSED'
-      ) && (
-        // Action 1: Accept Job (Active Plumber)
-        (
-          incoming().diff(existing()).affectedKeys().hasOnly(['assignedPlumberId', 'status']) &&
-          incoming().status == 'ACCEPTED' &&
-          existing().status == 'OPEN' &&
-          (getUserData(request.auth.uid).role == 'plumber' || getUserData(request.auth.uid).role == 'crew') &&
-          getUserData(request.auth.uid).isPaid == true &&
-          (getUserData(request.auth.uid).subscriptionStatus == 'ACTIVE' || getUserData(request.auth.uid).subscriptionStatus == 'active') &&
+      allow update: if isSignedIn() && isValidId(calloutId) && isValidCallout(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().id == existing().id &&
+        existing().status != 'CLOSED' && (
+          // Action 1: Accept Job (Active Paid Plumber / Crew with no active job)
           (
-            // Single Active Job Constraint: must not have active job
-            !('activeJobId' in getUserData(request.auth.uid)) || 
-            getUserData(request.auth.uid).activeJobId == null
-          ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['assignedPlumberId', 'status']) &&
+            incoming().status == 'ACCEPTED' &&
+            existing().status == 'OPEN' &&
+            isActivePaidPlumberOrCrew(request.auth.uid) &&
+            (
+              !('activeJobId' in getUserData(request.auth.uid)) ||
+              getUserData(request.auth.uid).activeJobId == null
+            ) &&
+            (
+              !('activeJob' in getUserData(request.auth.uid)) ||
+              getUserData(request.auth.uid).activeJob == false
+            )
+          ) ||
+          // Action 2: Update Status / Upload Photos (By Assigned Plumber/Crew)
           (
-            !('activeJob' in getUserData(request.auth.uid)) || 
-            getUserData(request.auth.uid).activeJob == false
+            request.auth.uid == existing().assignedPlumberId &&
+            incoming().diff(existing()).affectedKeys().hasAny(['status', 'bannerPhoto', 'beforePhoto', 'progressPhoto', 'completedPhoto']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'bannerPhoto', 'beforePhoto', 'progressPhoto', 'completedPhoto']) &&
+            (
+              incoming().status == 'EN_ROUTE' ||
+              incoming().status == 'IN_PROGRESS' ||
+              incoming().status == 'COMPLETED'
+            )
+          ) ||
+          // Action 3: Client Sign-Off & Close with rating/review/survey
+          (
+            request.auth.uid == existing().userId &&
+            incoming().status == 'CLOSED' &&
+            existing().status == 'COMPLETED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewRating', 'reviewComment', 'surveyFeedback', 'photoPortfolioApproved', 'signedOffAt'])
+          ) ||
+          // Action 4: Client owner status progress / cancellation / payment update
+          (
+            request.auth.uid == existing().userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isPaid', 'paymentMethod', 'additionalAmount', 'additionalAmountDetails'])
           )
-        ) ||
-        // Action 2: Update Status / Upload Photos (By Assigned Plumber/Crew)
-        (
-          request.auth.uid == existing().assignedPlumberId &&
-          incoming().diff(existing()).affectedKeys().hasAny(['status', 'bannerPhoto', 'beforePhoto', 'progressPhoto', 'completedPhoto']) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'bannerPhoto', 'beforePhoto', 'progressPhoto', 'completedPhoto']) &&
-          (
-            incoming().status == 'EN_ROUTE' || 
-            incoming().status == 'IN_PROGRESS' || 
-            incoming().status == 'COMPLETED'
-          )
-        ) ||
-        // Action 3: Client Sign-Off & Close with rating/review/survey
-        (
-          request.auth.uid == existing().userId &&
-          incoming().status == 'CLOSED' &&
-          existing().status == 'COMPLETED' &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewRating', 'reviewComment', 'surveyFeedback', 'photoPortfolioApproved', 'signedOffAt'])
-        )
-      );
+        );
     }
 
     // 5. Client PII Details Subcollection (Hidden until accepted)
     match /callouts/{calloutId}/pii/details {
-      allow read: if isSignedIn() && (
+      allow read: if isSignedIn() && isValidId(calloutId) && calloutExists(calloutId) && (
         request.auth.uid == getCalloutData(calloutId).userId || (
           request.auth.uid == getCalloutData(calloutId).assignedPlumberId &&
           getCalloutData(calloutId).status != 'OPEN'
         )
       );
 
-      allow write: if isSignedIn() && request.auth.uid == getCalloutData(calloutId).userId && isValidCalloutPIIDetails(incoming());
+      allow write: if isSignedIn() && isValidId(calloutId) && calloutExists(calloutId) &&
+        request.auth.uid == getCalloutData(calloutId).userId &&
+        isValidCalloutPIIDetails(incoming());
     }
 
     // 6. Real-time Chat Messaging
     match /callouts/{calloutId}/messages/{messageId} {
-      allow read: if isSignedIn() && (
+      allow read: if isSignedIn() && isValidId(calloutId) && calloutExists(calloutId) && (
         request.auth.uid == getCalloutData(calloutId).userId || (
           request.auth.uid == getCalloutData(calloutId).assignedPlumberId &&
-          getUserData(request.auth.uid).role == 'plumber' &&
-          getUserData(request.auth.uid).isPaid == true &&
-          (getUserData(request.auth.uid).subscriptionStatus == 'ACTIVE' || getUserData(request.auth.uid).subscriptionStatus == 'active')
+          isActivePaidPlumberOrCrew(request.auth.uid)
         )
       );
 
-      allow create: if isSignedIn() && isValidChatMessage(incoming()) && (
-        (request.auth.uid == getCalloutData(calloutId).userId && incoming().sender == 'user') || (
-          request.auth.uid == getCalloutData(calloutId).assignedPlumberId &&
-          getUserData(request.auth.uid).role == 'plumber' &&
-          getUserData(request.auth.uid).isPaid == true &&
-          (getUserData(request.auth.uid).subscriptionStatus == 'ACTIVE' || getUserData(request.auth.uid).subscriptionStatus == 'active') &&
-          incoming().sender == 'plumber'
-        )
-      );
+      allow create: if isSignedIn() && isValidId(calloutId) && isValidId(messageId) &&
+        calloutExists(calloutId) &&
+        isValidChatMessage(incoming()) && (
+          (request.auth.uid == getCalloutData(calloutId).userId && incoming().sender == 'user') || (
+            request.auth.uid == getCalloutData(calloutId).assignedPlumberId &&
+            isActivePaidPlumberOrCrew(request.auth.uid) &&
+            incoming().sender == 'plumber'
+          )
+        );
+    }
+
+    // 7. Certificate of Compliance (CoC) Requests (Owner-only, POPIA-protected)
+    match /cocRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) &&
+        resource.data.userId == request.auth.uid;
+
+      allow list: if isSignedIn() &&
+        resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().id == requestId &&
+        isValidCocRequest(incoming());
+
+      allow update, delete: if false;
     }
   }
 }

@@ -1,7 +1,226 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { CalloutRequest } from '../types';
-import { X, Printer, ShieldCheck, CreditCard, Building, Info, Calendar } from 'lucide-react';
+import { X, Printer, Download, Check, ShieldCheck, CreditCard, Building, Info, Calendar } from 'lucide-react';
 import Logo from './Logo';
+
+function pdfEscape(text: string): string {
+  return String(text ?? '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2022/g, '*')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
+}
+
+function wrapText(text: string, maxChars: number): string[] {
+  const words = pdfEscape(text).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    if (current.length + 1 + words[i].length <= maxChars) {
+      current += ' ' + words[i];
+    } else {
+      lines.push(current);
+      current = words[i];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+function formatZAR(amount: number): string {
+  return `R${amount.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function buildTaxInvoicePdfBlob(
+  request: CalloutRequest,
+  options: { isPaid: boolean; additionalCost: number; billingTotal: number; vatAmount: number; subtotalExclVat: number }
+): Blob {
+  const { isPaid, additionalCost, billingTotal, vatAmount, subtotalExclVat } = options;
+  const cmds: string[] = [];
+  const text = (x: number, y: number, str: string, font: 'F1' | 'F2' = 'F1', size = 10, rgb = '0.06 0.09 0.16') => {
+    cmds.push(`${rgb} rg BT /${font} ${size} Tf ${x} ${y} Td (${pdfEscape(str)}) Tj ET`);
+  };
+  const rect = (x: number, y: number, w: number, h: number, rgb: string) => {
+    cmds.push(`${rgb} rg ${x} ${y} ${w} ${h} re f`);
+  };
+  const line = (x1: number, y1: number, x2: number, y2: number, rgb = '0.88 0.91 0.94', width = 0.75) => {
+    cmds.push(`${rgb} RG ${width} w ${x1} ${y1} m ${x2} ${y2} l S`);
+  };
+
+  // Top Header Band
+  rect(0, 742, 595, 100, '0.06 0.09 0.16');
+  rect(0, 738, 595, 4, '0.86 0.15 0.15');
+  text(40, 800, 'PLUMB TS & SONS (PTY) LTD', 'F2', 18, '1 1 1');
+  text(40, 782, '24/7 Rapid Response Emergency Plumbers', 'F1', 9.5, '0.80 0.84 0.88');
+  text(40, 768, '156 Francis Baard St, Pretoria Central, 0002, Gauteng, South Africa', 'F1', 8.5, '0.70 0.74 0.80');
+  text(40, 755, 'VAT Reg No: 4910293847', 'F1', 8.5, '0.70 0.74 0.80');
+
+  text(430, 800, 'TAX INVOICE', 'F2', 14, '0.99 0.65 0.65');
+  text(430, 782, request.invoiceNumber, 'F2', 11, '1 1 1');
+  const invoiceDate = new Date(request.createdAt).toLocaleDateString('en-ZA', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+  text(430, 767, `Date: ${invoiceDate}`, 'F1', 8.5, '0.80 0.84 0.88');
+  text(430, 754, 'Due: Immediate / C.O.D', 'F1', 8.5, '0.80 0.84 0.88');
+
+  // Client & Dispatch Info
+  let y = 708;
+  text(40, y, 'BILLED TO (RESIDENT DETAILS)', 'F2', 8.5, '0.45 0.50 0.58');
+  text(340, y, 'DISPATCH REGION TIER', 'F2', 8.5, '0.45 0.50 0.58');
+  y -= 16;
+  text(40, y, request.clientName, 'F2', 11);
+  text(340, y, request.surcharge === 0 ? 'Gauteng (Pretoria Central)' : 'Out-of-Area Surcharge Tier', 'F2', 9.5);
+  y -= 14;
+  text(40, y, request.clientAddress, 'F1', 9.5, '0.28 0.33 0.41');
+  text(340, y, `Status: ${isPaid ? `PAID via ${request.paymentMethod || 'Secure Gateway'}` : 'UNPAID / C.O.D'}`, 'F2', 9, isPaid ? '0.02 0.47 0.34' : '0.73 0.11 0.11');
+  y -= 13;
+  text(40, y, `${request.clientCity}, ${request.clientProvince}, South Africa`, 'F1', 9.5, '0.28 0.33 0.41');
+  y -= 13;
+  text(40, y, request.clientPhone, 'F1', 9, '0.39 0.45 0.55');
+
+  y -= 20;
+  line(40, y, 555, y);
+
+  // Project Information (optional)
+  if (request.projectName || request.projectDescription) {
+    y -= 20;
+    rect(40, y - 48, 515, 62, '0.97 0.98 0.99');
+    text(52, y, 'PROJECT INFORMATION', 'F2', 8, '0.45 0.50 0.58');
+    if (request.projectName) {
+      text(52, y - 14, `Service: ${request.projectName}`, 'F2', 9.5);
+    }
+    if (request.projectDescription) {
+      const descLines = wrapText(request.projectDescription, 82).slice(0, 2);
+      descLines.forEach((ln, idx) => {
+        text(52, y - 28 - idx * 12, ln, 'F1', 8.5, '0.35 0.40 0.48');
+      });
+    }
+    y -= 66;
+  }
+
+  // Service Breakdown Table Header
+  y -= 20;
+  text(40, y, 'SERVICE BREAKDOWN', 'F2', 8.5, '0.45 0.50 0.58');
+  y -= 18;
+  rect(40, y - 6, 515, 22, '0.95 0.96 0.98');
+  text(48, y + 2, 'DESCRIPTION OF WORKS', 'F2', 8.5, '0.28 0.33 0.41');
+  text(345, y + 2, 'QTY', 'F2', 8.5, '0.28 0.33 0.41');
+  text(405, y + 2, 'UNIT PRICE', 'F2', 8.5, '0.28 0.33 0.41');
+  text(485, y + 2, 'TOTAL', 'F2', 8.5, '0.28 0.33 0.41');
+  y -= 24;
+
+  const drawRow = (title: string, subtitle: string, amount: number, isAccent = false) => {
+    text(48, y, title, 'F2', 9.5, isAccent ? '0.86 0.15 0.15' : '0.06 0.09 0.16');
+    text(350, y, '1', 'F1', 9.5);
+    text(405, y, formatZAR(amount), 'F1', 9.5);
+    text(485, y, formatZAR(amount), 'F2', 9.5, isAccent ? '0.86 0.15 0.15' : '0.06 0.09 0.16');
+    y -= 12;
+    text(48, y, subtitle, 'F1', 7.8, '0.45 0.50 0.58');
+    y -= 12;
+    line(40, y, 555, y, '0.92 0.94 0.96', 0.5);
+    y -= 16;
+  };
+
+  drawRow(
+    'Standard 24/7 Rapid Emergency Call-out Fee',
+    'Crew dispatch, initial emergency assessment, and first hour diagnostics',
+    1000
+  );
+
+  if (request.surcharge > 0) {
+    drawRow(
+      'Out-of-Province Travel Surcharge',
+      `Long-distance rapid travel to ${request.clientProvince}`,
+      3000,
+      true
+    );
+  }
+
+  if (additionalCost > 0) {
+    drawRow(
+      'On-Site Emergency Technical Repairs',
+      request.additionalAmountDetails || 'Additional materials and technical labor on site',
+      additionalCost
+    );
+  }
+
+  // Totals Box
+  y -= 8;
+  text(340, y, 'Subtotal (Excl. VAT):', 'F1', 9.5, '0.35 0.40 0.48');
+  text(475, y, formatZAR(subtotalExclVat), 'F1', 9.5);
+  y -= 15;
+  text(340, y, 'VAT (15% inclusive):', 'F1', 9.5, '0.35 0.40 0.48');
+  text(475, y, formatZAR(vatAmount), 'F1', 9.5);
+  y -= 10;
+  line(340, y, 555, y, '0.20 0.25 0.33', 1);
+  y -= 18;
+  text(340, y, 'Grand Total (Incl. VAT):', 'F2', 11);
+  text(470, y, formatZAR(billingTotal), 'F2', 11, '0.86 0.15 0.15');
+
+  // EFT Remittance Details
+  y -= 44;
+  rect(40, y - 54, 515, 72, '0.96 0.97 0.98');
+  text(52, y, 'EFT PAYMENT REMITTANCE DETAILS', 'F2', 9);
+  y -= 18;
+  text(52, y, 'Bank', 'F2', 7.5, '0.45 0.50 0.58');
+  text(180, y, 'Account Number', 'F2', 7.5, '0.45 0.50 0.58');
+  text(310, y, 'Branch Code', 'F2', 7.5, '0.45 0.50 0.58');
+  text(430, y, 'Payment Ref', 'F2', 7.5, '0.45 0.50 0.58');
+  y -= 12;
+  text(52, y, 'FNB South Africa', 'F2', 9.5);
+  text(180, y, '62901928374', 'F2', 9.5);
+  text(310, y, '250655', 'F2', 9.5);
+  text(430, y, request.invoiceNumber, 'F2', 9.5, '0.86 0.15 0.15');
+  y -= 16;
+  text(
+    52,
+    y,
+    'Proof of payment can be sent to dispatch@plumb-tsandsons.co.za.',
+    'F1',
+    7.8,
+    '0.45 0.50 0.58'
+  );
+
+  // Footer
+  line(40, 56, 555, 56);
+  text(40, 42, 'Plumb TS & Sons (Pty) Ltd - Pretoria, Gauteng - Your Plumbing. Our Priority.', 'F1', 8, '0.45 0.50 0.58');
+  text(40, 30, 'POPIA & Consumer Protection Act (CPA) Compliant Emergency Plumbing Service.', 'F1', 7.5, '0.58 0.64 0.72');
+
+  const stream = cmds.join('\n');
+  const encoder = new TextEncoder();
+  const objects = [
+    `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+    `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /MediaBox [0 0 595 842] /Contents 6 0 R >>\nendobj\n`,
+    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`,
+    `6 0 obj\n<< /Length ${encoder.encode(stream).length} >>\nstream\n${stream}\nendstream\nendobj\n`,
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(encoder.encode(pdf).length);
+    pdf += obj;
+  }
+
+  const xrefOffset = encoder.encode(pdf).length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+
+  return new Blob([pdf], { type: 'application/pdf' });
+}
 
 interface InvoiceDetailProps {
   isOpen: boolean;
@@ -16,6 +235,8 @@ export default function InvoiceDetail({
   request,
   onPayInvoice,
 }: InvoiceDetailProps) {
+  const [downloaded, setDownloaded] = useState(false);
+
   if (!isOpen || !request) return null;
 
   const isPaid = request.isPaid || request.status === 'COMPLETED' || request.status === 'CLOSED';
@@ -26,8 +247,24 @@ export default function InvoiceDetail({
   const vatAmount = (billingTotal * 15) / 115;
   const subtotalExclVat = billingTotal - vatAmount;
 
-  const handlePrint = () => {
-    window.print();
+  const handleDownloadPdf = () => {
+    const blob = buildTaxInvoicePdfBlob(request, {
+      isPaid,
+      additionalCost,
+      billingTotal,
+      vatAmount,
+      subtotalExclVat,
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${request.invoiceNumber || 'Tax-Invoice'}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDownloaded(true);
+    window.setTimeout(() => setDownloaded(false), 2500);
   };
 
   return (
@@ -47,11 +284,21 @@ export default function InvoiceDetail({
           </span>
           <div className="flex items-center space-x-2">
             <button
-              onClick={handlePrint}
-              className="px-4 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-full text-xs font-bold flex items-center space-x-1.5 transition"
+              type="button"
+              onClick={handleDownloadPdf}
+              className="px-4 py-1.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-full text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer"
             >
-              <Printer className="h-3.5 w-3.5" />
-              <span>Print / Save PDF</span>
+              {downloaded ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <span className="text-emerald-700">PDF Saved!</span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Print / Save PDF</span>
+                </>
+              )}
             </button>
             <button 
               onClick={onClose}
@@ -70,9 +317,6 @@ export default function InvoiceDetail({
               <Logo size="md" className="text-slate-900 bg-slate-50 p-1.5 rounded-xl border border-slate-200 shrink-0" />
               <div>
                 <div className="flex items-center space-x-2">
-                  <span className="bg-red-600 text-white font-mono font-bold px-2 py-0.5 rounded text-xs uppercase tracking-wider">
-                    • 24H EMERGENCY •
-                  </span>
                   <span className="font-display font-black text-xl tracking-tight text-slate-900">
                     PLUMB TS &amp; SONS (PTY) LTD
                   </span>

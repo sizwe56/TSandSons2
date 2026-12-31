@@ -3,6 +3,7 @@ import { JobCategory, User } from '../types';
 import { PLUMBING_CATEGORIES } from '../data';
 import { ChevronDown, ChevronUp, AlertCircle, Wrench, Check, Clock, ShieldAlert } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import BrandsBanner from './BrandsBanner';
 
 interface JobCategoriesProps {
   onSelectCategory: (category: JobCategory) => void;
@@ -58,7 +59,7 @@ export default function JobCategories({
                   
                   {/* Quick Badge */}
                   <span className="absolute bottom-3 left-3 bg-red-600 text-white font-mono text-[10px] font-bold tracking-widest uppercase px-2 py-0.5 rounded-md">
-                    R1000 Call-out
+                    {category.id === 'water-pumps' ? 'Refurbished Stock' : 'R1000 Call-out'}
                   </span>
                 </div>
 
@@ -92,7 +93,7 @@ export default function JobCategories({
                       >
                         <div className="pt-3 border-t border-slate-100 space-y-2">
                           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                            Typical Problems We Repair:
+                            {category.id === 'water-pumps' ? 'Available Refurbished Options:' : 'Typical Problems We Repair:'}
                           </span>
                           <ul className="space-y-1.5">
                             {category.typicalIssues.map((issue, index) => (
@@ -115,7 +116,9 @@ export default function JobCategories({
                   onClick={() => toggleExpand(category.id)}
                   className="text-xs font-bold text-slate-500 hover:text-slate-800 transition"
                 >
-                  {isExpanded ? 'Hide typical issues' : 'View typical issues'}
+                  {category.id === 'water-pumps'
+                    ? (isExpanded ? 'Hide options' : 'View options')
+                    : (isExpanded ? 'Hide typical issues' : 'View typical issues')}
                 </button>
                 
                 <button
@@ -124,13 +127,16 @@ export default function JobCategories({
                   className="bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs px-4 py-2 rounded-full transition duration-200 flex items-center space-x-1 shadow-sm"
                 >
                   <Wrench className="h-3 w-3" />
-                  <span>Request Crew</span>
+                  <span>{category.id === 'water-pumps' ? 'Request Quote' : 'Request Crew'}</span>
                 </button>
               </div>
             </div>
           );
         })}
       </div>
+
+      {/* Trusted Plumbing Brands Banner */}
+      <BrandsBanner />
 
       {/* Trust & Guarantee Banner */}
       <div className="p-4 bg-red-50 border border-red-100 rounded-2xl flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left mt-8">
